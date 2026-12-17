@@ -155,6 +155,8 @@ async def signup(user: UserCreate):
 
         if user.role == "ADMIN":
             raise HTTPException(status_code=403, detail="Admin signups are not allowed")
+        if user.role not in {"RENTER", "OWNER"}:
+            raise HTTPException(status_code=400, detail="Role must be RENTER or OWNER")
 
         user_dict = user.model_dump()
         raw_password = user_dict.pop("password")

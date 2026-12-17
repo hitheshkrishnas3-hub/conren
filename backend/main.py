@@ -54,9 +54,20 @@ def parse_datetime_value(value: str, field_name: str) -> datetime:
         raise HTTPException(status_code=400, detail=f"Invalid {field_name}") from exc
 
 
+def align_datetimes(first: datetime, second: datetime) -> tuple[datetime, datetime]:
+    """Align timezone awareness when comparing naive and aware datetimes."""
+    if first.tzinfo is not None and second.tzinfo is None:
+        return first, second.replace(tzinfo=first.tzinfo)
+    if first.tzinfo is None and second.tzinfo is not None:
+        return first.replace(tzinfo=second.tzinfo), second
+    return first, second
+
+
 def compute_booking_hours(start_date: str, end_date: str) -> int:
-    start_dt = parse_datetime_value(start_date, "start_date")
-    end_dt = parse_datetime_value(end_date, "end_date")
+    start_dt, end_dt = align_datetimes(
+        parse_datetime_value(start_date, "start_date"),
+        parse_datetime_value(end_date, "end_date"),
+    )
     if end_dt <= start_dt:
         raise HTTPException(status_code=400, detail="End date must be after start date")
     hours = (end_dt - start_dt).total_seconds() / 3600.0
@@ -282,13 +293,20 @@ async def update_booking(booking_id: str, update: BookingUpdate, current_user: d
     if update.status not in allowed_statuses:
         raise HTTPException(status_code=400, detail="Unsupported booking status")
 
+    if booking["status"] in {"CANCELLED", "COMPLETED"}:
+        raise HTTPException(status_code=400, detail=f"Cannot update a {booking['status'].lower()} booking")
+    if update.status == "COMPLETED" and booking["status"] != "CONFIRMED":
+        raise HTTPException(status_code=400, detail="Only CONFIRMED bookings can be completed")
+
     update_doc = {"status": update.status}
     if update.status == "COMPLETED":
         actual_end_value = update.actual_end_date or datetime.now().isoformat(timespec="minutes")
         update_doc["actual_end_date"] = actual_end_value
 
-        scheduled_end = parse_datetime_value(booking["end_date"], "end_date")
-        actual_end = parse_datetime_value(actual_end_value, "actual_end_date")
+        scheduled_end, actual_end = align_datetimes(
+            parse_datetime_value(booking["end_date"], "end_date"),
+            parse_datetime_value(actual_end_value, "actual_end_date"),
+        )
 
         extra_cost = 0
         if actual_end > scheduled_end:
